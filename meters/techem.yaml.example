@@ -1,0 +1,68 @@
+# ==============================================================================
+# Vorlage für Phase 2: Techem Heizkostenverteiler (HKV)
+# ==============================================================================
+# 1. Nach dem Sniffer-Test diese Datei nach `meters/techem.yaml` kopieren.
+# 2. Die gefundenen Zähler-IDs (meist 8-stellig, stehen auch am HKV-Gehäuse bzw.
+#    in den gesnifften Hex-Frames) hier eintragen.
+# 3. Typischer Treiber für unverschlüsselte Techem-HKV: `fhkvdataiii` (oder `fhkvdataiv`).
+# 4. In `tbeam-wmbus.yaml` unten `packages: techem_meters: !include meters/techem.yaml`
+#    einkommentieren und per OTA flashen.
+#
+# Tipp: Unbekannte Roh-Hex-Frames aus dem Sniffer-Log kannst du direkt im Browser
+#       auf https://wmbusmeters.org/ dekodieren, um Treibername & Felder 100 % sicher
+#       zu identifizieren!
+# ==============================================================================
+
+wmbus_meter:
+  - id: hkv_wohnzimmer
+    meter_id: 0x12345678   # <- durch echte Techem Zähler-ID ersetzen
+    type: fhkvdataiii      # <- ggf. fhkvdataiv / techem_hca laut wmbusmeters.org
+    mode: T1
+    # key: ""              # <- nur nötig, falls der Zähler doch verschlüsselt ist
+
+sensor:
+  - platform: wmbus_meter
+    parent_id: hkv_wohnzimmer
+    field: current_hca
+    name: "HKV Wohnzimmer Verbrauch"
+    unit_of_measurement: "HCA"
+    icon: "mdi:radiator"
+    accuracy_decimals: 0
+    state_class: total_increasing
+
+  - platform: wmbus_meter
+    parent_id: hkv_wohnzimmer
+    field: previous_hca
+    name: "HKV Wohnzimmer Vorjahr"
+    unit_of_measurement: "HCA"
+    icon: "mdi:history"
+    accuracy_decimals: 0
+    entity_category: diagnostic
+
+  - platform: wmbus_meter
+    parent_id: hkv_wohnzimmer
+    field: temp_radiator_c
+    name: "HKV Wohnzimmer Heizkörper"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+
+  - platform: wmbus_meter
+    parent_id: hkv_wohnzimmer
+    field: temp_room_c
+    name: "HKV Wohnzimmer Raumtemp"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+
+  - platform: wmbus_meter
+    parent_id: hkv_wohnzimmer
+    field: rssi_dbm
+    name: "HKV Wohnzimmer RSSI"
+    unit_of_measurement: "dBm"
+    device_class: signal_strength
+    state_class: measurement
+    accuracy_decimals: 0
+    entity_category: diagnostic

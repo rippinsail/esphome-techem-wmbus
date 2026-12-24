@@ -1,0 +1,21 @@
+# Secrets & private configs/documents (NEVER commit!)
+secrets.yaml
+meters/techem.yaml
+heizkostenabrechnung/
+captures/
+
+# ESPHome build artifacts & caches
+.esphome/
+*.bin
+*.elf
+
+# Python / uv virtual environments
+.venv/
+__pycache__/
+*.pyc
+uv.lock
+
+# OS / Editor
+.DS_Store
+*.swp
+*~

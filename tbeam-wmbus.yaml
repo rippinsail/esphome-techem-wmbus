@@ -1,0 +1,211 @@
+# ==============================================================================
+# LilyGO T-Beam v1.1 (SX1276 868 MHz + AXP192 + OLED) — wM-Bus Gateway / Sniffer
+# ==============================================================================
+# Phase 1: Sniffer-Modus (loggt alle empfangenen 868,95-MHz-wM-Bus-Telegramme
+#          inkl. RSSI und Hex-Dump ins Serial-/ESPHome-Log & zeigt Status am OLED).
+# Phase 2: Sobald deine Techem-Zähler-IDs im Log erscheinen, `meters/techem.yaml.example`
+#          nach `meters/techem.yaml` kopieren und unten `packages:` einkommentieren.
+#
+# Hardware-Pinout (LILYGO T-Beam v1.1 mit SX1276):
+#   I2C (AXP192 @ 0x34, OLED @ 0x3C): SDA=GPIO21, SCL=GPIO22
+#   SPI (SX1276):                     CLK=GPIO5, MISO=GPIO19, MOSI=GPIO27
+#   LoRa SX1276 Control:              CS=GPIO18, RST=GPIO23, DIO0=GPIO26, DIO1=GPIO33
+#   WICHTIG: SzczepanLeon/esphome-components benötigt DIO1 (GPIO33) als `irq_pin`!
+# ==============================================================================
+
+substitutions:
+  device_name: tbeam-wmbus
+  friendly_name: "T-Beam wM-Bus"
+
+esphome:
+  name: ${device_name}
+  friendly_name: ${friendly_name}
+  comment: "LilyGO T-Beam v1.1 (SX1276 868MHz) wM-Bus Gateway für Techem HKV"
+  on_boot:
+    # Läuft NACH I2C-Bus-Setup (1000) und VOR wmbus_radio / OLED (<=800),
+    # damit der AXP192-PMIC die Stromschienen (LoRa LDO2 + OLED DCDC1) einschaltet.
+    - priority: 850
+      then:
+        - lambda: |-
+            constexpr uint8_t AXP192_ADDR = 0x34;
+
+            // 1. LDO2-Spannung (LoRa SX1276) auf 3,3 V setzen (Reg 0x28, High-Nibble = 0xF)
+            uint8_t reg_28 = 0x28;
+            uint8_t val_28 = 0xFF;
+            if (id(i2c_bus).write_readv(AXP192_ADDR, &reg_28, 1, &val_28, 1) == esphome::i2c::ERROR_OK) {
+              uint8_t set_28[2] = {0x28, static_cast<uint8_t>((val_28 & 0x0F) | 0xF0)};
+              id(i2c_bus).write_readv(AXP192_ADDR, set_28, 2, nullptr, 0);
+            }
+
+            // 2. Power-Rails in Reg 0x12 schalten:
+            //    Bit 0 (0x01) = DCDC1 (3.3V Header / OLED) -> AN
+            //    Bit 1 (0x02) = DCDC3 (3.3V ESP32 Core)    -> AN (zwingend!)
+            //    Bit 2 (0x04) = LDO2  (3.3V LoRa SX1276)   -> AN
+            //    Bit 3 (0x08) = LDO3  (3.3V GPS)           -> AUS (spart Strom & Wärme)
+            uint8_t reg_12 = 0x12;
+            uint8_t val_12 = 0x07;
+            auto err = id(i2c_bus).write_readv(AXP192_ADDR, &reg_12, 1, &val_12, 1);
+            if (err == esphome::i2c::ERROR_OK) {
+              val_12 |= (0x01 | 0x02 | 0x04);  // DCDC1 + DCDC3 + LDO2 AN
+              val_12 &= ~0x08;                 // LDO3 (GPS) AUS
+              uint8_t set_12[2] = {0x12, val_12};
+              if (id(i2c_bus).write_readv(AXP192_ADDR, set_12, 2, nullptr, 0) == esphome::i2c::ERROR_OK) {
+                ESP_LOGI("axp192", "AXP192 OK: DCDC1+DCDC3+LDO2(LoRa 3.3V) AN, LDO3(GPS) AUS (0x12=0x%02X)", val_12);
+              } else {
+                ESP_LOGE("axp192", "AXP192: Fehler beim Schreiben von Reg 0x12");
+              }
+            } else {
+              ESP_LOGE("axp192", "AXP192 nicht erreichbar unter I2C 0x34 (err=%d)", static_cast<int>(err));
+            }
+
+esp32:
+  board: ttgo-t-beam
+  framework:
+    type: esp-idf
+
+external_components:
+  - source: github://SzczepanLeon/esphome-components@main
+    components: [wmbus_common, wmbus_radio, wmbus_meter]
+    refresh: 1d
+
+logger:
+  level: INFO
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  # use_address: 192.168.1.50  # Optional: feste IP für OTA, falls mDNS nicht greift
+  ap:
+    ssid: "${friendly_name} Fallback"
+    password: !secret fallback_ap_password
+
+captive_portal:
+
+# ------------------------------------------------------------------------------
+# Globale Sniffer-Zähler (für OLED-Anzeige & Home Assistant Diagnose)
+# ------------------------------------------------------------------------------
+globals:
+  - id: frame_count
+    type: uint32_t
+    restore_value: false
+    initial_value: "0"
+  - id: last_rssi
+    type: int
+    restore_value: false
+    initial_value: "0"
+
+# ------------------------------------------------------------------------------
+# I2C-Bus (AXP192 PMIC @ 0x34 + OLED @ 0x3C)
+# ------------------------------------------------------------------------------
+i2c:
+  id: i2c_bus
+  sda: GPIO21
+  scl: GPIO22
+  scan: true
+  frequency: 400kHz
+
+# ------------------------------------------------------------------------------
+# OLED-Display (Standard T-Beam: 0.96" SSD1306 128x64 @ 0x3C)
+# Falls ein 1.3" SH1106 verbaut ist: `model: "SH1106 128x64"` setzen.
+# ------------------------------------------------------------------------------
+font:
+  - file: "gfonts://Roboto"
+    id: font_small
+    size: 10
+  - file: "gfonts://Roboto"
+    id: font_medium
+    size: 13
+
+display:
+  - platform: ssd1306_i2c
+    id: oled_display
+    model: "SSD1306 128x64"
+    i2c_id: i2c_bus
+    address: 0x3C
+    update_interval: 2s
+    lambda: |-
+      it.print(0, 0, id(font_medium), "Heizung wM-Bus");
+      it.line(0, 16, 127, 16);
+
+      if (id(wifi_ip).has_state()) {
+        it.printf(0, 20, id(font_small), "IP: %s", id(wifi_ip).state.c_str());
+      } else {
+        it.print(0, 20, id(font_small), "WLAN: verbinde...");
+      }
+
+      it.printf(0, 36, id(font_small), "Frames: %u", static_cast<unsigned int>(id(frame_count)));
+      it.printf(0, 50, id(font_small), "RSSI:   %d dBm", id(last_rssi));
+
+# ------------------------------------------------------------------------------
+# SPI & wM-Bus Funkmodul (SX1276 @ 868,95 MHz)
+# ------------------------------------------------------------------------------
+spi:
+  clk_pin:
+    number: GPIO5
+    ignore_strapping_warning: true
+  miso_pin: GPIO19
+  mosi_pin: GPIO27
+
+wmbus_radio:
+  radio_type: SX1276
+  cs_pin: GPIO18
+  reset_pin: GPIO23
+  irq_pin: GPIO33   # DIO1 am T-Beam v1.1 (NICHT DIO0/GPIO26!)
+  on_frame:
+    - then:
+        - logger.log:
+            level: DEBUG
+            tag: wmbus_sniffer
+            format: "wM-Bus Frame | RSSI: %d dBm | Len: %d | HEX: %s"
+            args: [frame->rssi(), frame->data().size(), frame->as_hex().c_str()]
+        - lambda: |-
+            id(frame_count) += 1;
+            id(last_rssi) = frame->rssi();
+            id(wmbus_frame_counter).publish_state(id(frame_count));
+            id(wmbus_last_rssi).publish_state(id(last_rssi));
+
+# ------------------------------------------------------------------------------
+# Diagnose-Sensoren in Home Assistant
+# ------------------------------------------------------------------------------
+sensor:
+  - platform: wifi_signal
+    name: "WLAN Signal"
+    update_interval: 60s
+
+  - platform: template
+    id: wmbus_frame_counter
+    name: "wM-Bus Empfangene Frames"
+    icon: "mdi:radio-tower"
+    accuracy_decimals: 0
+    state_class: total_increasing
+    entity_category: diagnostic
+
+  - platform: template
+    id: wmbus_last_rssi
+    name: "wM-Bus Letzter RSSI"
+    unit_of_measurement: "dBm"
+    device_class: signal_strength
+    accuracy_decimals: 0
+    entity_category: diagnostic
+
+text_sensor:
+  - platform: wifi_info
+    ip_address:
+      id: wifi_ip
+      name: "IP-Adresse"
+
+# ------------------------------------------------------------------------------
+# Phase 2: Techem Heizkostenverteiler aktivieren
+# 1. `cp meters/techem.yaml.example meters/techem.yaml`
+# 2. Echte Zähler-IDs eintragen und die folgenden 2 Zeilen einkommentieren:
+# ------------------------------------------------------------------------------
+# packages:
+#   techem_meters: !include meters/techem.yaml

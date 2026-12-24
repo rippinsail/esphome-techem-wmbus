@@ -1,0 +1,8 @@
+[project]
+name = "esphome-techem-wmbus"
+version = "0.1.0"
+description = "ESPHome wM-Bus Gateway & Sniffer for LilyGO T-Beam v1.1 (SX1276 868 MHz) and Techem heat cost allocators"
+requires-python = ">=3.11"
+dependencies = [
+    "esphome>=2025.6.0",
+]

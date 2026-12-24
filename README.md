@@ -1,74 +1,74 @@
 # esphome-techem-wmbus
 
-ESPHome-basiertes **Wireless M-Bus (wM-Bus, 868,95 MHz)** Gateway für **LilyGO T-Beam v1.1 (SX1276)** zum Auslesen von **Techem-Heizkostenverteilern (HKV)** und direkter Einbindung in **Home Assistant**.
+ESPHome-based **Wireless M-Bus (wM-Bus, 868.95 MHz)** gateway for **LilyGO T-Beam v1.1 (SX1276)** to read **Techem heat cost allocators (HKV / FHKV)** and integrate them directly into **Home Assistant**.
 
 ## Features
 
-- **Plug-and-Play AXP192 PMIC-Init:** Schaltet beim Boot automatisch `DCDC1` (OLED), `DCDC3` (ESP32) und `LDO2` (LoRa SX1276 3,3 V) ein und `LDO3` (GPS) aus (spart Strom & Wärme).
-- **Phase-1 Sniffer + Phase-2 Produktivbetrieb:** Loggt empfangene 868,95-MHz-wM-Bus-Telegramme mit RSSI & Hex-Dump und zeigt Live-Status am 0,96"-OLED.
-- **Reverse-Engineerte Techem-Protokolldoku:** Vollständige 51-Byte-Frame-Spezifikation für **Techem FHKV data III** (`0x80 / 0x69`, `CI=0xA0`), verifiziert über 968 Frames von 38 Zählern → siehe [docs/techem_fhkv_data_iii_protocol.md](docs/techem_fhkv_data_iii_protocol.md).
+- **Plug-and-Play AXP192 PMIC Init:** Automatically powers up `DCDC1` (OLED), `DCDC3` (ESP32), and `LDO2` (LoRa SX1276 3.3 V) on boot while disabling `LDO3` (GPS) to save power and heat.
+- **Two-Phase Setup (Sniffer → Production):** Logs all received 868.95 MHz wM-Bus telegrams with RSSI and hex dumps, and displays live status on the 0.96" OLED.
+- **Reverse-Engineered Techem Protocol Spec:** Full 51-byte frame specification for **Techem FHKV data III** (`0x80 / 0x69`, `CI=0xA0`), verified across 968 frames from 38 meters → see [docs/techem_fhkv_data_iii_protocol.md](docs/techem_fhkv_data_iii_protocol.md).
 
 ## Hardware
 
 - **Board:** LILYGO TTGO T-Beam v1.1 (ESP32, AXP192 PMIC)
-- **Funkchip:** Semtech **SX1276** (868 MHz, Antenne angeschlossen!)
-- **Display:** OLED (I²C `0x3C`, Standard SSD1306 128×64)
+- **Radio:** Semtech **SX1276** (868 MHz — make sure an antenna is attached!)
+- **Display:** OLED (I²C `0x3C`, standard SSD1306 128×64)
 
 ### Pinout (T-Beam v1.1 + SX1276)
 
-| Funktion | Pin | Hinweis |
+| Function | Pin | Notes |
 | :--- | :--- | :--- |
 | I²C SDA / SCL | `GPIO21` / `GPIO22` | AXP192 (`0x34`) & OLED (`0x3C`) |
-| SPI CLK / MISO / MOSI | `GPIO5` / `GPIO19` / `GPIO27` | SX1276 SPI-Bus |
+| SPI CLK / MISO / MOSI | `GPIO5` / `GPIO19` / `GPIO27` | SX1276 SPI bus |
 | LoRa CS / RST | `GPIO18` / `GPIO23` | SX1276 Chip Select & Reset |
-| LoRa IRQ (`DIO1`) | `GPIO33` | **Wichtig:** `SzczepanLeon/esphome-components` nutzt `DIO1` (`GPIO33`), nicht `DIO0` (`GPIO26`) |
-| AXP192 Power Rails | `Reg 0x12` / `0x28` | Beim Boot: `DCDC1` (OLED), `DCDC3` (ESP32), `LDO2` (LoRa 3,3 V) AN; `LDO3` (GPS) AUS |
+| LoRa IRQ (`DIO1`) | `GPIO33` | **Important:** `SzczepanLeon/esphome-components` requires `DIO1` (`GPIO33`), not `DIO0` (`GPIO26`) |
+| AXP192 Power Rails | `Reg 0x12` / `0x28` | On boot: `DCDC1` (OLED), `DCDC3` (ESP32), `LDO2` (LoRa 3.3 V) ON; `LDO3` (GPS) OFF |
 
-## Schnellstart
+## Quick Start
 
-### 1. Secrets anlegen
+### 1. Create `secrets.yaml`
 
 ```bash
 cp secrets.yaml.example secrets.yaml
-# WLAN-Daten, API-Key & OTA-Passwort in secrets.yaml eintragen
+# Fill in your Wi-Fi credentials, API key, and OTA password
 ```
 
-Einen gültigen 32-Byte Base64 API-Key erzeugst du mit:
+Generate a valid 32-byte Base64 ESPHome API encryption key:
 
 ```bash
 python3 -c "import os, base64; print(base64.b64encode(os.urandom(32)).decode())"
 ```
 
-### 2. Lokale ESPHome-Umgebung (via `uv`) oder ESPHome Device Builder
+### 2. Build locally (via `uv`) or in Home Assistant ESPHome Device Builder
 
 ```bash
 uv sync
 uv run esphome config tbeam-wmbus.yaml
 ```
 
-*(Alternativ `tbeam-wmbus.yaml` und `meters/techem.yaml` direkt nach `/config/esphome/` im Home Assistant ESPHome Device Builder kopieren.)*
+*(Alternatively, copy `tbeam-wmbus.yaml` and `meters/techem.yaml` into `/config/esphome/` to manage and update the board directly from Home Assistant's ESPHome Device Builder.)*
 
-### 3. Erstmalig per USB flashen & Sniffer-Log beobachten
+### 3. Initial USB Flash & Sniffer Logs
 
-> **Hinweis:** Ein **USB-Datenkabel** (kein reines Ladekabel!) verwenden. Unter Linux erscheint der T-Beam typischerweise als `/dev/ttyUSB0` oder `/dev/ttyACM0` (CP210x / CH9102).
+> **Note:** Use a **USB data cable** (not charge-only). On Linux the T-Beam typically shows up as `/dev/ttyUSB0` or `/dev/ttyACM0` (CP210x / CH9102).
 
 ```bash
 uv run esphome run tbeam-wmbus.yaml
 ```
 
-Im Log erscheinen empfangene Pakete als:
+Received frames appear in the debug log as:
 
 ```text
 [D][wmbus_sniffer]: wM-Bus Frame | RSSI: -72 dBm | Len: 48 | HEX: ...
 ```
 
-### 4. Phase 2: Techem-Zähler einbinden
+### 4. Phase 2: Add Your Techem Meters
 
-1. Empfangene Hex-Frames aus dem Log auf [wmbusmeters.org](https://wmbusmeters.org/) einfügen, um Zähler-ID, Treiber (z. B. `fhkvdataiii`) und verfügbare Felder zu prüfen.
-2. `cp meters/techem.yaml.example meters/techem.yaml` und deine Zähler-IDs eintragen (`meters/techem.yaml` steht in `.gitignore`).
-3. In `tbeam-wmbus.yaml` den `packages:`-Block einkommentieren und per OTA flashen (`uv run esphome run tbeam-wmbus.yaml`).
-4. In Home Assistant unter **Einstellungen → Geräte & Dienste → ESPHome** wird das Gerät automatisch erkannt.
+1. Paste captured hex frames into [wmbusmeters.org](https://wmbusmeters.org/) to verify the meter ID, driver (e.g. `fhkvdataiii`), and available fields.
+2. Copy the template: `cp meters/techem.yaml.example meters/techem.yaml` and enter your meter IDs (`meters/techem.yaml` is gitignored).
+3. Uncomment the `packages:` block at the bottom of `tbeam-wmbus.yaml` and flash via OTA (`uv run esphome run tbeam-wmbus.yaml`).
+4. Home Assistant will automatically discover the device under **Settings → Devices & Services → ESPHome**.
 
-## Lizenz
+## License
 
-MIT — siehe [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE).

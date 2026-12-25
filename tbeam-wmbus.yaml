@@ -10,6 +10,7 @@
 #   I2C (AXP192 @ 0x34, OLED @ 0x3C): SDA=GPIO21, SCL=GPIO22
 #   SPI (SX1276):                     CLK=GPIO5, MISO=GPIO19, MOSI=GPIO27
 #   LoRa SX1276 Control:              CS=GPIO18, RST=GPIO23, DIO0=GPIO26, DIO1=GPIO33
+#   User Button (middle button):      GPIO38 (active-low, external pull-up)
 #   WICHTIG: SzczepanLeon/esphome-components benötigt DIO1 (GPIO33) als `irq_pin`!
 # ==============================================================================
 
@@ -57,6 +58,10 @@ esphome:
             } else {
               ESP_LOGE("axp192", "AXP192 nicht erreichbar unter I2C 0x34 (err=%d)", static_cast<int>(err));
             }
+    # Show OLED for 30s after boot, then turn off to prevent burn-in.
+    - priority: -100
+      then:
+        - script.execute: oled_wake
 
 esp32:
   board: ttgo-t-beam
@@ -130,6 +135,7 @@ display:
     model: "SSD1306 128x64"
     i2c_id: i2c_bus
     address: 0x3C
+    contrast: 40%
     update_interval: 2s
     lambda: |-
       it.print(0, 0, id(font_medium), "Heizung wM-Bus");
@@ -143,6 +149,38 @@ display:
 
       it.printf(0, 36, id(font_small), "Frames: %u", static_cast<unsigned int>(id(frame_count)));
       it.printf(0, 50, id(font_small), "RSSI:   %d dBm", id(last_rssi));
+
+script:
+  - id: oled_wake
+    mode: restart
+    then:
+      - lambda: |-
+          id(oled_display).turn_on();
+          id(oled_display).update();
+      - delay: 30s
+      - lambda: |-
+          id(oled_display).turn_off();
+
+binary_sensor:
+  - platform: gpio
+    id: user_button
+    name: "User Button"
+    internal: true
+    pin:
+      number: GPIO38   # T-Beam v1.1 middle user button (input-only, external pull-up)
+      inverted: true
+    filters:
+      - delayed_on: 30ms
+    on_press:
+      - script.execute: oled_wake
+
+button:
+  - platform: template
+    name: "OLED Wake (30s)"
+    icon: "mdi:monitor-eye"
+    entity_category: diagnostic
+    on_press:
+      - script.execute: oled_wake
 
 # ------------------------------------------------------------------------------
 # SPI & wM-Bus Funkmodul (SX1276 @ 868,95 MHz)
